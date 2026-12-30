@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="nl">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spelbeheer</title>
+<style>
+:root{color-scheme:light dark;--bg:#eef1f8;--card:#fff;--ink:#18203a;--line:#cdd4e6;--accent:#4338ca;--bad:#b4233c}
+@media(prefers-color-scheme:dark){:root{--bg:#131729;--card:#1d2238;--ink:#e8ebf7;--line:#353d5e;--accent:#9d97ff;--bad:#ff8095}}
+body{margin:0 auto;max-width:56rem;padding:1.5rem;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+section{background:var(--card);border:2px solid var(--line);border-radius:1.5rem;padding:.5rem 1rem;margin:1rem 0}
+h2,header{display:flex;justify-content:space-between;align-items:center;gap:1rem;font-size:1.1rem}
+.p{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;border-top:1px solid var(--line);padding:.6rem 0}
+.p span{flex:1;min-width:12rem}
+button,input{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:.5rem;padding:.35rem .8rem}
+button{cursor:pointer;color:var(--accent)}button.bad{color:var(--bad)}
+#msg{min-height:1.5em;color:var(--bad)}
+</style>
+<h1>Spelbeheer</h1>
+<form id="search"><input id="q" placeholder="Spelernaam of PlayFab ID" required> <button>Speler zoeken</button></form>
+<p id="msg" role="status"></p>
+<div id="found"></div>
+<div id="rooms"></div>
+<script>
+const $ = id => document.getElementById(id);
+let found = null;
+
+function el(tag, text, parent) {
+  const e = document.createElement(tag);
+  e.textContent = text;
+  parent?.append(e);
+  return e;
+}
+async function api(url, body) {
+  const r = await fetch(url, body && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error);
+  return j;
+}
+async function act(body) {
+  try {
+    await api('/api/action', body);
+    $('msg').textContent = 'Uitgevoerd';
+    if (found && found.id === body.id) found = await api('/api/find', { query: found.id });
+    refresh();
+  } catch (e) { $('msg').textContent = e.message; }
+}
+function row(p, parent) {
+  const d = el('div', '', parent); d.className = 'p';
+  el('span', `${p.name} (${p.id})${p.muted ? ', gemute' : ''}${p.banned ? ', gebanned' : ''}`, d);
+  const btn = (label, fn, bad) => { const b = el('button', label, d); b.onclick = fn; if (bad) b.className = 'bad'; };
+  btn(p.muted ? 'Unmute' : 'Mute', () => act({ action: p.muted ? 'unmute' : 'mute', id: p.id }));
+  btn('Kick', () => act({ action: 'kick', id: p.id }));
+  if (p.banned) btn('Unban', () => act({ action: 'unban', id: p.id }));
+  else btn('Ban', () => {
+    const reason = prompt(`Reden om ${p.name} te bannen:`);
+    if (reason === null) return;
+    const hours = prompt('Hoeveel uur? (0 = permanent)', '24');
+    if (hours === null || !/^\d+$/.test(hours)) return;
+    act({ action: 'ban', id: p.id, reason, hours });
+  }, true);
+}
+async function refresh() {
+  try {
+    const list = await api('/api/state');
+    const rooms = $('rooms'); rooms.replaceChildren();
+    for (const name of new Set(list.map(p => p.room))) {
+      const s = el('section', '', rooms);
+      const h = el('h2', name || 'In de lobby', s);
+      if (name) {
+        const b = el('button', 'Kamer sluiten', h); b.className = 'bad';
+        b.onclick = () => confirm(`Kamer ${name} sluiten?`) && act({ action: 'close', room: name });
+      }
+      list.filter(p => p.room === name).forEach(p => row(p, s));
+    }
+    if (!list.length) el('p', 'Er is nu niemand online.', rooms);
+    $('found').replaceChildren();
+    if (found) row(found, el('section', '', $('found')));
+  } catch (e) { $('msg').textContent = e.message; }
+}
+$('search').onsubmit = async e => {
+  e.preventDefault();
+  try { found = await api('/api/find', { query: $('q').value }); $('msg').textContent = ''; refresh(); }
+  catch (err) { $('msg').textContent = err.message; }
+};
+refresh(); setInterval(refresh, 5000);
+</script>
+</html>
